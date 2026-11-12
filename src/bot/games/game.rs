@@ -172,9 +172,12 @@ impl Game {
   /// to be quiet)
   async fn announce_depth_stats(&mut self) {
     let stats = *self.events.depth_stats();
-    info!("Depth stats for game {}: {stats:?}", self.id);
+    // The opponent can only change the depth when it is adjustable
+    let requested_max_depth = self.events.requested_max_depth().filter(|_| self.depth_adjustable);
+    info!("Depth stats for game {}: {stats:?}, requested max depth {requested_max_depth:?}",
+          self.id);
     if !self.events.is_quiet()
-       && let Some(message) = stats.message()
+       && let Some(message) = stats.message(requested_max_depth)
     {
       self.say(&message).await;
     }
@@ -342,6 +345,7 @@ impl Game {
       },
       ChatCommand::MaxDepth(Some(depth)) => {
         self.engine.options.max_depth = depth;
+        self.events.set_requested_max_depth(depth);
         Some(events::max_depth_set(depth))
       },
       ChatCommand::MaxDepth(None) => Some(events::MAX_DEPTH_USAGE.to_string()),

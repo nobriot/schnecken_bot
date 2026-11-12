@@ -12,8 +12,9 @@ fn test_messages() {
   assert!(hello.starts_with("Hello maia1, I am schnecken_bot v"), "{hello}");
   assert!(hello.ends_with(". Have fun!"), "{hello}");
   assert_eq!("Woo-hoo, mate around the corner (#3, move 23)", mate_announcement(3, 23));
-  assert_eq!("I will search 4 plies deep. Type max-depth N (1-20) to change it",
+  assert_eq!("I will search up to 4 plies deep. Type max-depth N (1-20) to change it",
              depth_announcement(4));
+  assert_eq!("Okay, I will now search up to 6 plies deep", max_depth_set(6));
   // Lichess chat messages are limited to 140 characters
   assert!(depth_announcement(20).len() <= 140);
 }
@@ -560,7 +561,8 @@ fn test_depth_stats() {
   let mut events = GameEvents::default();
   // No search, nothing to say
   assert_eq!(None, events.depth_stats().average_depth());
-  assert_eq!(None, events.depth_stats().message());
+  assert_eq!(None, events.depth_stats().message(None));
+  assert_eq!(None, events.depth_stats().message(Some(2)));
 
   events.record_search_depth(6, 10);
   events.record_search_depth(9, 14);
@@ -570,8 +572,28 @@ fn test_depth_stats() {
   assert_eq!(9, stats.max_depth);
   assert_eq!(18, stats.max_sel_depth);
   assert!((stats.average_depth().unwrap() - 22.0 / 3.0).abs() < 0.001);
-  let message = stats.message().unwrap();
+  let message = stats.message(None).unwrap();
   assert_eq!("Search stats: 3 moves, average depth 7.3, max depth 9 (selective 18)", message);
-  // Lichess chat messages are limited to 140 characters
-  assert!(message.len() <= 140);
+
+  // The depth the opponent asked for explains a low average
+  let message = stats.message(Some(2)).unwrap();
+  assert_eq!("Search stats: 3 moves, average depth 7.3, max depth 9 (selective 18), max-depth 2 \
+              requested",
+             message);
+  // Lichess chat messages are limited to 140 characters, even with big numbers
+  let big = DepthStats { searches:      999,
+                         total_depth:   19_980,
+                         max_depth:     20,
+                         max_sel_depth: 99, };
+  assert!(big.message(Some(20)).unwrap().len() <= 140);
+}
+
+#[test]
+fn test_requested_max_depth() {
+  let mut events = GameEvents::default();
+  assert_eq!(None, events.requested_max_depth());
+  events.set_requested_max_depth(18);
+  events.set_requested_max_depth(2);
+  // The last request wins
+  assert_eq!(Some(2), events.requested_max_depth());
 }

@@ -54,15 +54,16 @@ pub static MAX_DEPTH_USAGE: &str = "Usage: max-depth N, with N between 1 and 20"
 pub static MAX_DEPTH_NOT_ADJUSTABLE: &str =
   "Sorry, the depth can only be changed in casual games against humans";
 
-/// Tells how deep we search in this game, and how to change it
+/// Tells how deep we search in this game, and how to change it. It is a
+/// maximum: the clock usually stops the search before.
 pub fn depth_announcement(max_depth: usize) -> String {
-  format!("I will search {max_depth} plies deep. Type max-depth N (1-{MAX_REQUESTED_DEPTH}) \
-           to change it")
+  format!("I will search up to {max_depth} plies deep. Type max-depth N \
+           (1-{MAX_REQUESTED_DEPTH}) to change it")
 }
 
 /// Answer to a successful `max-depth` command
 pub fn max_depth_set(max_depth: usize) -> String {
-  format!("Okay, I will now search {max_depth} plies deep")
+  format!("Okay, I will now search up to {max_depth} plies deep")
 }
 
 /// Message when we found a forced mate
@@ -127,9 +128,17 @@ impl DepthStats {
   }
 
   /// End of game message with the depth stats, None if we did not search
-  pub fn message(&self) -> Option<String> {
+  ///
+  /// ### Arguments
+  ///
+  /// * `requested_max_depth` - Last depth the opponent asked for with `max-depth`, if any: it
+  ///   explains a low average
+  pub fn message(&self, requested_max_depth: Option<usize>) -> Option<String> {
     let average = self.average_depth()?;
-    Some(format!("Search stats: {} moves, average depth {average:.1}, max depth {} (selective {})",
+    let requested =
+      requested_max_depth.map_or(String::new(), |depth| format!(", max-depth {depth} requested"));
+    Some(format!("Search stats: {} moves, average depth {average:.1}, max depth {} (selective \
+                  {}){requested}",
                  self.searches, self.max_depth, self.max_sel_depth))
   }
 }
@@ -266,8 +275,8 @@ pub struct GameEvents {
   opponent_help:  bool,
   /// We already asked the opponent for its eval (`!eval`)
   opponent_eval:  bool,
-  /// Last valid depth the opponent asked for with `max-depth`, found in the
-  /// chat history when rejoining a game
+  /// Last valid depth the opponent asked for with `max-depth` in this game
+  /// (also found in the chat history when rejoining a game)
   max_depth:      Option<usize>,
   /// Depths reached by our searches in this game (since we joined it)
   depth_stats:    DepthStats,
@@ -375,10 +384,15 @@ impl GameEvents {
     std::mem::replace(&mut self.quiet, false)
   }
 
-  /// Depth the opponent asked for with `max-depth` before we rejoined the
-  /// game, if any
+  /// Last depth the opponent asked for with `max-depth` in this game
+  /// (including before we rejoined it), if any
   pub fn requested_max_depth(&self) -> Option<usize> {
     self.max_depth
+  }
+
+  /// Remembers a depth the opponent asked for with `max-depth`
+  pub fn set_requested_max_depth(&mut self, depth: usize) {
+    self.max_depth = Some(depth);
   }
 
   /// True if we were asked to stop commenting
