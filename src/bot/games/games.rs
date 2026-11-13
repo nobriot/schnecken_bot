@@ -43,6 +43,18 @@ impl BotGames {
     games.is_empty()
   }
 
+  /// Returns a count of games we're playing against other bots
+  pub fn game_count_against_bots(&self) -> usize {
+    let games = self.games.lock().unwrap();
+    let mut count = 0;
+    games.iter().for_each(|g| {
+                  if g.against_bot() {
+                    count += 1;
+                  }
+                });
+    count
+  }
+
   /// Number of ongoing games
   pub fn len(&self) -> usize {
     let games = self.games.lock().unwrap();
@@ -77,6 +89,12 @@ impl BotGames {
     });
 
     games.push(Arc::new(game_handle));
+  }
+
+  /// Adds a game without starting its Lichess stream, for tests
+  #[cfg(test)]
+  pub fn add_without_stream(&self, game_handle: GameHandle) {
+    self.games.lock().unwrap().push(Arc::new(game_handle));
   }
 
   /// Removes a game from the set of games based on the game ID.

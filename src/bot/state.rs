@@ -31,7 +31,8 @@ const RATE_LIMIT_QUIET_PERIOD: Duration = Duration::from_secs(30 * 60);
 const BERSERK_TIMEOUT: Duration = Duration::from_secs(3);
 /// If other bots are much stronger than us with this margin, we don't play them
 const MAX_BOT_RATING_OFFSET: usize = 600;
-
+/// Maximum number of concurrent games with bots
+pub const NUMBER_OF_SIMULTANEOUS_GAMES_WIH_BOTS: usize = 1;
 // -----------------------------------------------------------------------------
 // Types
 
@@ -571,6 +572,22 @@ impl BotState {
     // Do not accept if we are already playing this opponent
     if self.games.is_playing_opponent(&challenge.challenger.id) {
       info!("Declining challenge from {} — already playing them", challenge.challenger.name);
+      tokio::spawn(async move {
+        self.api.decline_challenge(&challenge.id, lichess::types::DECLINE_LATER).await
+      });
+      return;
+    }
+
+    // Do not accept to play more than X bots simultaneously. Humans are still
+    // welcome.
+    let bot_games_count = self.games.game_count_against_bots();
+    let challenger_is_bot = challenge.challenger.title.as_deref() == Some("BOT");
+    if matchmaking::bot_game_cap_reached(challenger_is_bot,
+                                         bot_games_count,
+                                         NUMBER_OF_SIMULTANEOUS_GAMES_WIH_BOTS)
+    {
+      info!("Declining challenge from {} — already playing {} game(s) against bots",
+            challenge.challenger.name, bot_games_count);
       tokio::spawn(async move {
         self.api.decline_challenge(&challenge.id, lichess::types::DECLINE_LATER).await
       });

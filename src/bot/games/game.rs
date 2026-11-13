@@ -106,6 +106,7 @@ impl Game {
                  handle: Arc::new(handle),
                  id: game.game_id.clone(),
                  opponent_id: game.opponent.id.clone(),
+                 opponent_is_bot,
                  engine_stop,
                  game_over }
   }

@@ -10,17 +10,21 @@ type Handle = tokio::task::JoinHandle<()>;
 #[derive(Debug, Clone)]
 pub struct GameHandle {
   /// Channel to send messages to the game
-  pub tx:          mpsc::Sender<GameMessage>,
+  pub tx:              mpsc::Sender<GameMessage>,
   /// Handle to the game thread
-  pub handle:      Arc<Handle>,
+  pub handle:          Arc<Handle>,
   /// Lichess Game ID
-  pub id:          String,
+  pub id:              String,
   /// Opponent's Lichess user ID
-  pub opponent_id: String,
+  pub opponent_id:     String,
+  /// Is the opponent a bot
+  pub opponent_is_bot: bool,
+  // TODO: Make that private? we should have a method for setting stop on the engine
   /// Stops the search of the game engine
-  pub engine_stop: EngineStopHandle,
+  pub engine_stop:     EngineStopHandle,
+  // TODO: Make that private? we should have a method for setting the game_over
   /// Set as soon as we know the game is over, shared with the game loop
-  pub game_over:   Arc<AtomicBool>,
+  pub game_over:       Arc<AtomicBool>,
 }
 
 #[allow(dead_code)]
@@ -40,6 +44,10 @@ impl GameHandle {
   pub fn mark_over(&self) {
     self.game_over.store(true, Ordering::Release);
     self.engine_stop.stop();
+  }
+
+  pub fn against_bot(&self) -> bool {
+    self.opponent_is_bot
   }
 }
 

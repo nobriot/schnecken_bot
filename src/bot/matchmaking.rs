@@ -78,6 +78,22 @@ pub fn is_challengeable_bot(us: &User, them: &User) -> bool {
   them.is_bot() && !them.id.eq_ignore_ascii_case(&us.id) && !them.disabled && !them.tos_violation
 }
 
+/// Checks if we should decline a challenge because we already play the
+/// maximum number of games against bots. Humans are always welcome: the cap
+/// only applies to bot challengers.
+///
+/// ### Arguments
+///
+/// * `challenger_is_bot` - Whether the challenger is a bot
+/// * `bot_games`         - Number of games we are playing against bots
+/// * `max_bot_games`     - Maximum number of simultaneous games against bots
+pub fn bot_game_cap_reached(challenger_is_bot: bool,
+                            bot_games: usize,
+                            max_bot_games: usize)
+                            -> bool {
+  challenger_is_bot && bot_games >= max_bot_games
+}
+
 /// Sorts candidates by rating difference with us for a given speed (closest
 /// first). Candidates without a rating for that speed come last.
 pub fn sort_by_rating_difference(candidates: &mut [User], our_rating: u32, speed: Speed) {

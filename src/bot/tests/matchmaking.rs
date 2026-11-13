@@ -1,4 +1,5 @@
 use crate::bot::matchmaking::*;
+use crate::bot::state::NUMBER_OF_SIMULTANEOUS_GAMES_WIH_BOTS;
 use lichess::types::{Clock, PerfRating, Speed, User, UserPerfs};
 
 /// Creates a user with the same rating in bullet, blitz and rapid
@@ -141,4 +142,21 @@ fn test_select_new_opponents() {
   let selected = select_new_opponents(&us, online_bots, &following, Speed::Blitz);
   let ids: Vec<&str> = selected.iter().map(|u| u.id.as_str()).collect();
   assert_eq!(vec!["good_match"], ids);
+}
+
+#[test]
+fn test_bot_game_cap() {
+  let cap = NUMBER_OF_SIMULTANEOUS_GAMES_WIH_BOTS;
+  assert!(cap > 0, "We would never accept bot challenges");
+
+  // Bots are declined once the cap is reached
+  assert!(!bot_game_cap_reached(true, cap - 1, cap));
+  assert!(bot_game_cap_reached(true, cap, cap));
+  assert!(bot_game_cap_reached(true, cap + 1, cap));
+  assert!(!bot_game_cap_reached(true, cap, cap + 1));
+
+  // Humans are always welcome, whatever the number of bot games
+  assert!(!bot_game_cap_reached(false, 0, cap));
+  assert!(!bot_game_cap_reached(false, cap, cap));
+  assert!(!bot_game_cap_reached(false, cap + 2, cap));
 }
