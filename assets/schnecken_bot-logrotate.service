@@ -1,0 +1,6 @@
+[Unit]
+Description=Rotate the Schnecken Lichess bot logs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate --state %h/.local/state/schnecken_bot/logrotate.state %h/.config/schnecken_bot/logrotate.conf

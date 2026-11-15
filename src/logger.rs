@@ -54,7 +54,10 @@ pub fn init_logger(level: Option<LevelFilter>, log_file: Option<&Path>) {
   if let Some(path) = log_file {
     match std::fs::OpenOptions::new().create(true).append(true).open(path) {
       Ok(file) => {
-        builder.target(env_logger::Target::Pipe(Box::new(TeeWriter::new(file))));
+        // The log file is meant to be followed with `tail -f`, keep the colors. env_logger would
+        // otherwise disable them, as it cannot tell where a pipe goes.
+        builder.target(env_logger::Target::Pipe(Box::new(TeeWriter::new(file))))
+               .write_style(env_logger::WriteStyle::Always);
       },
       Err(e) => {
         eprintln!("Failed to open log file {}: {e}", path.display());

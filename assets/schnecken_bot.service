@@ -1,0 +1,14 @@
+[Unit]
+Description=Schnecken Lichess bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.cargo/bin/schnecken_bot --log-level info --log-file %h/.config/schnecken_bot/schnecken_bot.log
+# SIGTERM behaves like the exit command: the games keep running on Lichess
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

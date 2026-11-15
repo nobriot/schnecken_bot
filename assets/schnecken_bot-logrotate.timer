@@ -1,0 +1,10 @@
+[Unit]
+Description=Rotate the Schnecken Lichess bot logs
+
+[Timer]
+# Rotation happens daily (see logrotate.conf), checking hourly lets maxsize apply earlier
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
