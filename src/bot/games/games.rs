@@ -67,34 +67,55 @@ impl BotGames {
     games.iter().any(|handle| handle.opponent_id == opponent_id)
   }
 
-  /// Adds a new game to the set of games if there is capacity.
+  /// Adds a new game to the set of games if there is capacity, and starts its
+  /// Lichess stream.
   ///
   /// # Arguments
   ///
   /// * `game` - A `lichess::types::GameStart` instance representing the game to be added.
   pub fn add(&self, game_handle: GameHandle) {
-    let mut games = self.games.lock().unwrap();
-    if games.len() >= NUMBER_OF_SIMULTANEOUS_GAMES {
-      error!("Error: Cannot add more games. The set of games is full.");
+    let Some(handle) = self.insert(game_handle) else {
       return;
-    }
+    };
 
     // Start the game stream
     let api = self.api.clone();
-    let handle = game_handle.clone();
+    let handler = (*handle).clone();
     tokio::spawn(async move {
       let _ =
-        api.stream_game_state_with_callback(&handle.id, &handle, GameHandle::game_stream_handler)
+        api.stream_game_state_with_callback(&handler.id, &handler, GameHandle::game_stream_handler)
            .await;
     });
-
-    games.push(Arc::new(game_handle));
   }
 
   /// Adds a game without starting its Lichess stream, for tests
   #[cfg(test)]
   pub fn add_without_stream(&self, game_handle: GameHandle) {
-    self.games.lock().unwrap().push(Arc::new(game_handle));
+    self.insert(game_handle);
+  }
+
+  /// Inserts a game in the set of games, unless we are already playing that
+  /// game (Lichess re-sends gameStart events for the ongoing games when our
+  /// event stream reconnects) or there is no capacity left.
+  ///
+  /// # Returns
+  ///
+  /// The inserted game handle, shared with the game stream, or None if the
+  /// game was not inserted.
+  fn insert(&self, game_handle: GameHandle) -> Option<Arc<GameHandle>> {
+    let mut games = self.games.lock().unwrap();
+    if games.iter().any(|h| h.id == game_handle.id) {
+      info!("Already playing game {}, not starting it again", game_handle.id);
+      return None;
+    }
+    if games.len() >= NUMBER_OF_SIMULTANEOUS_GAMES {
+      error!("Error: Cannot add more games. The set of games is full.");
+      return None;
+    }
+
+    let handle = Arc::new(game_handle);
+    games.push(handle.clone());
+    Some(handle)
   }
 
   /// Removes a game from the set of games based on the game ID.
@@ -110,8 +131,16 @@ impl BotGames {
            }
            // The game may still be searching: stop it, it must not play anymore
            handle.mark_over();
+           // Wake the game loop if it is waiting for messages: it may never
+           // have learned from its game stream that the game is over
+           let _ = handle.tx.send(GameMessage::Leave);
            false
          });
+  }
+
+  /// The games we are currently tracking, as (game ID, opponent ID)
+  pub fn tracked_games(&self) -> Vec<(String, String)> {
+    self.games.lock().unwrap().iter().map(|h| (h.id.clone(), h.opponent_id.clone())).collect()
   }
 
   /// Remove finished games from our list that we do not need anymore.

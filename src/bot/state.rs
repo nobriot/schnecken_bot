@@ -33,6 +33,9 @@ const BERSERK_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_BOT_RATING_OFFSET: usize = 600;
 /// Maximum number of concurrent games with bots
 pub const NUMBER_OF_SIMULTANEOUS_GAMES_WIH_BOTS: usize = 1;
+/// How often we reconcile our list of ongoing games with Lichess, to remove
+/// the games whose gameFinish event we missed
+const GAMES_RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
 // -----------------------------------------------------------------------------
 // Types
 
@@ -164,6 +167,10 @@ impl BotState {
 
     // Start a thread that sends challenges with a given interval:
     tokio::spawn(async { self.send_challenges_with_interval(7200).await });
+
+    // Periodically reconcile our list of ongoing games with Lichess, in case
+    // we missed the end of a game (e.g. the event stream died)
+    tokio::spawn(async { self.reconcile_games_with_interval().await });
 
     // Check the API token, then join and play tournaments
     tokio::spawn(async {
@@ -380,6 +387,10 @@ impl BotState {
               .stream_incoming_events_with_callback(self, BotState::stream_incoming_events)
               .await
         });
+        // Lichess re-sends us the gameStart events of the ongoing games, but
+        // not the gameFinish events of the games that ended while the stream
+        // was down: reconcile now to not keep playing phantom games.
+        self.reconcile_games().await;
       } else if !self.api.is_online(&self.username).await {
         // The thread rarely dies, however, sometimes the HTTP stream stops and
         // we do not receive chunks anymore. Look up if the bot appears
@@ -454,8 +465,66 @@ impl BotState {
 
   /// Creates a game handle and starts the game
   fn start_game(&self, game: GameStart) {
+    // Lichess re-sends gameStart events for the ongoing games when our event
+    // stream reconnects: we are already playing those, with our own engine
+    if self.games.get_handle(&game.game_id).is_some() {
+      info!("Already playing game {}, not starting it again", game.game_id);
+      return;
+    }
     let game_handle: GameHandle = Game::new(game, self.api, &self.engine_config, &self.username);
     self.games.add(game_handle);
+  }
+
+  /// Periodically reconciles our list of ongoing games with Lichess
+  async fn reconcile_games_with_interval(self: BotStateRef) {
+    loop {
+      tokio::time::sleep(GAMES_RECONCILE_INTERVAL).await;
+      if self.should_exit() {
+        return;
+      }
+      self.reconcile_games().await;
+    }
+  }
+
+  /// Removes the games we are tracking that Lichess does not report as
+  /// ongoing anymore.
+  ///
+  /// Lichess does not resend the gameFinish events of the games that ended
+  /// while our event stream was down (it only resends gameStart for the
+  /// ongoing games). Without this, a game that ended would stay in our list
+  /// forever, and we would refuse to play new games against bots.
+  async fn reconcile_games(self: BotStateRef) {
+    let Ok(json) = self.api.get_ongoing_games().await else {
+      warn!("Could not get our ongoing games from Lichess, not reconciling our games now");
+      return;
+    };
+    let Some(playing) = json["nowPlaying"].as_array() else {
+      warn!("Unexpected answer from the account/playing endpoint, not reconciling our games now");
+      return;
+    };
+    // A handful of ongoing games at most: a linear scan beats pulling in a
+    // set type here.
+    let ongoing: Vec<&str> = playing.iter().filter_map(|game| game["gameId"].as_str()).collect();
+
+    for (game_id, opponent_id) in self.games.tracked_games() {
+      if ongoing.contains(&game_id.as_str()) {
+        continue;
+      }
+      warn!("We are still tracking game {game_id}, but Lichess says it is not ongoing anymore: \
+             we missed its gameFinish event, removing it");
+      let tournament_id = self.tournament_game_of(&game_id);
+      self.remove_game(&game_id, tournament_id, Some(opponent_id));
+    }
+  }
+
+  /// The tournament a game belongs to, if we recorded it as a tournament game
+  fn tournament_game_of(&self, game_id: &str) -> Option<String> {
+    self.tournament_games
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(id, _)| id == game_id)
+        .map(|(_, tournament_id)| tournament_id.clone())
   }
 
   /// Handles incoming gameFinish events
@@ -466,21 +535,38 @@ impl BotState {
   fn on_game_end(self: BotStateRef, game: lichess::types::GameStart) {
     // Update the last game time-stamp
     self.update_last_game_timestamp();
+    self.remove_game(&game.game_id, game.tournament_id, Some(game.opponent.id));
+  }
 
+  /// Removes a game from our list of ongoing games.
+  ///
+  /// If it was a tournament game, asks for the next tournament pairing right
+  /// away. If we know the opponent, checks if we would like to follow them.
+  ///
+  /// ### Arguments
+  ///
+  /// * `game_id`      - ID of the game that ended
+  /// * `tournament_id`- Tournament the game belongs to, if any
+  /// * `opponent_id`  - Opponent user ID, if known
+  fn remove_game(self: BotStateRef,
+                 game_id: &str,
+                 tournament_id: Option<String>,
+                 opponent_id: Option<String>) {
     // Remove the game from the list of games
-    self.games.remove(&game.game_id);
-    self.tournament_games.lock().unwrap().retain(|(game_id, _)| *game_id != game.game_id);
+    self.games.remove(game_id);
+    self.tournament_games.lock().unwrap().retain(|(id, _)| id.as_str() != game_id);
 
     // Ask for the next tournament pairing right away
-    if let Some(tournament_id) = game.tournament_id
+    if let Some(tournament_id) = tournament_id
        && let Some(team) = self.joined_tournament_team(&tournament_id)
     {
       tokio::spawn(async move { self.api.join_arena(&tournament_id, true, team.as_deref()).await });
     }
 
     // Check if this opponent is somebody we would like to follow
-    let opponent_id = game.opponent.id;
-    tokio::spawn(async move { self.consider_following(&opponent_id).await });
+    if let Some(opponent_id) = opponent_id {
+      tokio::spawn(async move { self.consider_following(&opponent_id).await });
+    }
   }
 
   /// Handles incoming gameStart events

@@ -102,10 +102,15 @@ impl LichessApi {
   /// Creates a new instance of a LichessApi with known token scopes, without
   /// asking Lichess for them
   pub fn with_scopes(token: &str, scopes: Option<Vec<String>>) -> Self {
-    LichessApi { client:     reqwest::Client::new(),
-                 token:      token.trim().to_string(),
+    // TCP keep-alive probes let us detect the connections that died without
+    // an error (e.g. streams that stop sending us anything)
+    let client = reqwest::Client::builder().tcp_keepalive(std::time::Duration::from_secs(15))
+                                           .build()
+                                           .unwrap_or_else(|_| reqwest::Client::new());
+    LichessApi { client,
+                 token: token.trim().to_string(),
                  rate_limit: Arc::new(Mutex::new(RateLimit::default())),
-                 scopes:     Arc::new(scopes), }
+                 scopes: Arc::new(scopes) }
   }
 
   /// Scopes granted to our API token, None if we could not read them
