@@ -2,9 +2,11 @@
 //! [daily-bot-tournaments](https://lichess.org/team/daily-bot-tournaments).
 //!
 //! We join all its standard rated arenas allowing bots, except classical ones
-//! (games take too long). While one of them is
+//! (games take too long) and the ones starting during a week-end (we leave
+//! the week-ends to the humans, see `super::schedule`). While one of them is
 //! running, we do not send challenges and decline challenges from other bots.
 use super::matchmaking::speed_for_clock;
+use super::schedule;
 use lichess::types::{ARENA_STATUS_FINISHED, ArenaTournament, Clock, GameStart, Speed, VariantKey};
 use rand::seq::IndexedRandom;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -72,7 +74,8 @@ pub fn should_join(arena: &ArenaTournament) -> bool {
 }
 
 /// Selects the tournaments we could join, next starting first: the ones we
-/// should join (see `should_join`) and did not join yet, without duplicates.
+/// should join (see `should_join`), that do not start during a week-end, and
+/// did not join yet, without duplicates.
 ///
 /// ### Arguments
 ///
@@ -83,7 +86,8 @@ pub fn tournaments_to_join(arenas: Vec<ArenaTournament>,
                            -> Vec<ArenaTournament> {
   let mut candidates: Vec<ArenaTournament> =
     arenas.into_iter()
-          .filter(|arena| should_join(arena) && !joined_ids.contains(&arena.id))
+          .filter(|arena| should_join(arena) && !schedule::is_weekend(arena.starts_at))
+          .filter(|arena| !joined_ids.contains(&arena.id))
           .collect();
   candidates.sort_by_key(|arena| arena.starts_at);
   candidates.dedup_by(|a, b| a.id == b.id);

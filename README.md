@@ -113,9 +113,11 @@ the logs rotate daily or above 100 MB, and 14 compressed files are kept. Run
 ## What the bot does on its own
 
 - Accepts challenges, and challenges other bots: first among the bots it
-  follows, otherwise a new bot with a similar rating.
+  follows, otherwise a new bot with a similar rating. On week-ends (UTC) it
+  plays humans only.
 - Joins the upcoming arenas of the
-  [daily-bot-tournaments](https://lichess.org/team/daily-bot-tournaments) team.
+  [daily-bot-tournaments](https://lichess.org/team/daily-bot-tournaments) team,
+  on weekdays only.
 - Chats a bit during games.
 
 ## Standalone UCI engine

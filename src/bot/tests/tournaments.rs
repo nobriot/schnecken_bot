@@ -206,3 +206,21 @@ fn test_tournaments_to_join() {
   let ids: Vec<&str> = selected.iter().map(|a| a.id.as_str()).collect();
   assert_eq!(vec!["running", "next", "later"], ids);
 }
+
+#[test]
+fn test_tournaments_to_join_weekends() {
+  let with = |id: &str, starts_at: u64| {
+    let mut a = arena(starts_at, starts_at + HOUR_MS);
+    a.id = id.to_string();
+    a
+  };
+
+  // January 5th 2024 is a Friday, the two days after are a week-end: we only
+  // join the tournaments starting on a weekday
+  let arenas = vec![with("friday", 1_704_412_800_000),
+                    with("saturday", 1_704_542_400_000),
+                    with("sunday", 1_704_628_800_000)];
+  let selected = tournaments_to_join(arenas, &[]);
+  let ids: Vec<&str> = selected.iter().map(|a| a.id.as_str()).collect();
+  assert_eq!(vec!["friday"], ids);
+}
