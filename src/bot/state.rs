@@ -666,22 +666,21 @@ impl BotState {
     }
 
     debug!("Incoming challenge : {:?}", challenge);
-    info!("{} would like to play with us! Challenge {}",
-          challenge.challenger.name, challenge.id);
-    info!("{} is rated {} ", challenge.challenger.name, challenge.challenger.rating);
 
-    // Just print our crosstable
+    // Crosstable of the games we already played together, if any
     let crosstable =
       self.api.get_crosstable(self.username.as_str(), &challenge.challenger.id, false).await;
-
-    if let Some(crosstable) = crosstable {
-      info!("Crosstable {} - {} vs {} - {} ({} games)",
-            self.username.as_str(),
-            crosstable.user_1_score,
-            crosstable.user_2_score,
-            challenge.challenger.id,
-            crosstable.games);
-    }
+    let history = match crosstable {
+      Some(crosstable) => format!("{} - {} vs {} - {} over {} games",
+                                  self.username.as_str(),
+                                  crosstable.user_1_score,
+                                  crosstable.user_2_score,
+                                  challenge.challenger.id,
+                                  crosstable.games),
+      None => String::new(),
+    };
+    info!("{} would like to play with us! Challenge {} (rated {}{history})",
+          challenge.challenger.name, challenge.id, challenge.challenger.rating);
 
     // We do not play non-standard for now
     if challenge.variant.key != lichess::types::VariantKey::Standard {
@@ -1007,7 +1006,6 @@ impl BotState {
 
     match json_value["type"].as_str().unwrap() {
       "gameStart" => {
-        info!("New game Started!");
         let result: Result<lichess::types::GameStart, serde_json::Error> =
           serde_json::from_value(json_value["game"].clone());
         if let Err(error) = result {
@@ -1016,11 +1014,11 @@ impl BotState {
         } else {
           let game_start = result.unwrap();
           // debug!("Parsed data: {:?}", game_start);
+          info!("New game Started! ID: {}", game_start.game_id);
           self.on_game_start(game_start);
         }
       },
       "gameFinish" => {
-        info!("Game finished! ");
         let result: Result<lichess::types::GameStart, serde_json::Error> =
           serde_json::from_value(json_value["game"].clone());
         if let Err(error) = result {
@@ -1028,12 +1026,12 @@ impl BotState {
           warn!("JSON object: {}", json_value["game"]);
         } else {
           let game_end = result.unwrap();
+          info!("Game {} finished", game_end.game_id);
           // debug!("Parsed data: {:?}", game_end);
           self.on_game_end(game_end);
         }
       },
       "challenge" => {
-        info!("Incoming challenge!");
         let result: Result<lichess::types::Challenge, serde_json::Error> =
           serde_json::from_value(json_value["challenge"].clone());
         if let Err(error) = result {
@@ -1045,10 +1043,45 @@ impl BotState {
         }
       },
       "challengeCanceled" => {
-        info!("Challenge cancelled ");
+        // Only an incoming challenge that we did not answer yet is news: the
+        // challenger gave up on us. Our own challenges get cancelled when
+        // their deadline passes unanswered, which is not worth an info log.
+        let result: Result<lichess::types::Challenge, serde_json::Error> =
+          serde_json::from_value(json_value["challenge"].clone());
+        match result {
+          Ok(challenge) if challenge.destination_user.id == self.username.as_str() => {
+            info!("{} cancelled their challenge {}, before we could answer",
+                  challenge.challenger.name, challenge.id);
+          },
+          Ok(challenge) => {
+            debug!("Our challenge {} to {} was cancelled",
+                   challenge.id, challenge.destination_user.name);
+          },
+          Err(error) => {
+            warn!("Error deserializing challengeCanceled event data !! {:?}", error);
+            warn!("JSON object: {}", json_value["challenge"]);
+          },
+        }
       },
       "challengeDeclined" => {
-        info!("Challenge declined");
+        // Challenges we decline ourselves are logged in
+        // `on_incoming_challenge`: only report our challenges that the
+        // opponent declined.
+        let result: Result<lichess::types::Challenge, serde_json::Error> =
+          serde_json::from_value(json_value["challenge"].clone());
+        match result {
+          Ok(challenge) if challenge.challenger.id == self.username.as_str() => {
+            info!("{} declined our challenge {}", challenge.destination_user.name, challenge.id);
+          },
+          Ok(challenge) => {
+            debug!("Challenge {} from {} was declined on our side",
+                   challenge.id, challenge.challenger.name);
+          },
+          Err(error) => {
+            warn!("Error deserializing challengeDeclined event data !! {:?}", error);
+            warn!("JSON object: {}", json_value["challenge"]);
+          },
+        }
       },
       other => {
         // Ignore other events
