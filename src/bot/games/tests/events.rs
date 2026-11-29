@@ -1,4 +1,5 @@
 use crate::bot::games::events::*;
+use crate::bot::matchmaking::FOLLOW_MIN_GAMES;
 use chess::engine::Engine;
 use chess::engine::eval::position::{EPIC_MATE, MATE, Score};
 use chess::model::board::Board;
@@ -8,7 +9,7 @@ use lichess::types::ChatLine;
 fn test_messages() {
   assert_eq!("maia1", display_name("BOT maia1"));
   assert_eq!("thibault", display_name("thibault"));
-  let hello = greeting("maia1");
+  let hello = greeting("maia1", None);
   assert!(hello.starts_with("Hello maia1, I am schnecken_bot v"), "{hello}");
   assert!(hello.ends_with(". Have fun!"), "{hello}");
   assert_eq!("Woo-hoo, mate around the corner (#3, move 23)", mate_announcement(3, 23));
@@ -17,6 +18,23 @@ fn test_messages() {
   assert_eq!("Okay, I will now search up to 6 plies deep", max_depth_set(6));
   // Lichess chat messages are limited to 140 characters
   assert!(depth_announcement(20).len() <= 140);
+}
+
+#[test]
+fn test_greeting_regular_opponent() {
+  // At most 100 games together (or unknown, e.g. bots): standard greeting
+  let hello = greeting("oli567", Some(FOLLOW_MIN_GAMES));
+  assert!(hello.starts_with("Hello oli567, I am schnecken_bot v"), "{hello}");
+  assert_eq!(hello, greeting("oli567", None));
+
+  // Humans we played a lot with get a warmer greeting, mentioning the game
+  // number
+  let again = greeting("oli567", Some(FOLLOW_MIN_GAMES + 1));
+  assert!(again.starts_with("Hey oli567, nice to see you again!"), "{again}");
+  // Lichess chat messages are limited to 140 characters, even with the longest
+  // allowed username
+  let longest_name = "a".repeat(20);
+  assert!(greeting(&longest_name, Some(999_999)).len() <= 140);
 }
 
 #[test]
@@ -288,25 +306,25 @@ fn test_restore_from_chat_new_game() {
   // Nobody talked yet, or only the opponent: new game, we greet
   let mut events = GameEvents::default();
   assert!(!events.restore_from_chat(&[], "schnecken_bot"));
-  assert!(events.should_say(&greeting("oli567")));
+  assert!(events.should_say(&greeting("oli567", None)));
 
   let mut events = GameEvents::default();
   assert!(!events.restore_from_chat(&[line("oli567", "hi!")], "schnecken_bot"));
-  assert!(events.should_say(&greeting("oli567")));
+  assert!(events.should_say(&greeting("oli567", None)));
 }
 
 #[test]
 fn test_restore_from_chat_ongoing_game() {
   // We already greeted: no greeting again
-  let chat = [line("schnecken_bot", &greeting("oli567"))];
+  let chat = [line("schnecken_bot", &greeting("oli567", None))];
   let mut events = GameEvents::default();
   assert!(events.restore_from_chat(&chat, "schnecken_bot"));
-  assert!(!events.should_say(&greeting("oli567")));
+  assert!(!events.should_say(&greeting("oli567", None)));
   // Nothing else happened: trouble and mates can still be commented
   assert_eq!(vec![EvalEvent::InTrouble], events.after_search(-400, false));
 
   // Usernames are matched without case and title ("BOT schnecken_bot")
-  let chat = [line("BOT Schnecken_Bot", &greeting("oli567"))];
+  let chat = [line("BOT Schnecken_Bot", &greeting("oli567", None))];
   let mut events = GameEvents::default();
   assert!(events.restore_from_chat(&chat, "schnecken_bot"));
 }
@@ -314,7 +332,7 @@ fn test_restore_from_chat_ongoing_game() {
 #[test]
 fn test_restore_from_chat_state() {
   // In trouble, and a mate was already announced earlier
-  let chat = [line("schnecken_bot", &greeting("oli567")),
+  let chat = [line("schnecken_bot", &greeting("oli567", None)),
               line("schnecken_bot", &mate_announcement(3, 20)),
               line("schnecken_bot", &EvalEvent::InTrouble.message(30, -400).unwrap())];
   let mut events = GameEvents::default();
@@ -333,7 +351,7 @@ fn test_restore_from_chat_state() {
   assert_eq!(vec![EvalEvent::InTrouble], events.after_search(-400, false));
 
   // Opponent asked us to be quiet, then chatty, then quiet again
-  let chat = [line("schnecken_bot", &greeting("oli567")),
+  let chat = [line("schnecken_bot", &greeting("oli567", None)),
               line("oli567", "/quiet"),
               line("oli567", "/chatty"),
               line("oli567", "/quiet")];
@@ -377,7 +395,8 @@ fn test_ask_opponent_eval() {
   assert!(!events.should_ask_opponent_eval(&EvalEvent::InTrouble));
 
   // After a restart: the opponent said !help, we did not ask yet
-  let chat = [line("schnecken_bot", &greeting("botty")), line("BOT botty", "!help for commands")];
+  let chat =
+    [line("schnecken_bot", &greeting("botty", None)), line("BOT botty", "!help for commands")];
   let mut events = GameEvents::default();
   events.restore_from_chat(&chat, "schnecken_bot");
   assert!(events.should_ask_opponent_eval(&EvalEvent::InTrouble));
@@ -410,13 +429,13 @@ fn test_never_say_the_same_comment_twice() {
 fn test_never_repeat_comments_after_restart() {
   // Everything we said before a restart is not said again
   let goodbye = "Sorry, I have to leave. I'll resign now!";
-  let chat = [line("schnecken_bot", &greeting("oli567")),
+  let chat = [line("schnecken_bot", &greeting("oli567", None)),
               line("schnecken_bot", ATTEMPTING_TO_FLAG),
               line("schnecken_bot", goodbye),
               line("oli567", WELL_PLAYED)];
   let mut events = GameEvents::default();
   events.restore_from_chat(&chat, "schnecken_bot");
-  assert!(!events.should_say(&greeting("oli567")));
+  assert!(!events.should_say(&greeting("oli567", None)));
   assert!(!events.should_say(ATTEMPTING_TO_FLAG));
   assert!(!events.should_say(goodbye));
   // Only our own comments count: the opponent said "Well played!", we can too

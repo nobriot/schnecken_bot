@@ -1,5 +1,6 @@
 //! Keeps track of what happened during a game, to decide what to say in the
 //! chat and when to do special things like resigning.
+use crate::bot::matchmaking::FOLLOW_MIN_GAMES;
 use chess::engine::eval::position::{EpicMate, Score, mate_distance_in_plies};
 use chess::model::board::Board;
 use lichess::types::{ChatLine, ChatRoom, Color};
@@ -43,9 +44,21 @@ const IN_TROUBLE_EVAL: Score = -300;
 /// trouble
 const OUT_OF_TROUBLE_EVAL: Score = -50;
 
-/// Greeting message at the start of the game
-pub fn greeting(opponent_name: &str) -> String {
-  format!("Hello {opponent_name}, I am {BOT_NAME} v{BOT_VERSION}. Have fun!")
+/// Greeting message at the start of the game. Humans we played a lot with
+/// (same threshold as the one for following regulars) get a warmer welcome.
+///
+/// ### Arguments
+///
+/// * `opponent_name` - Name of the opponent
+/// * `games_played`  - Number of games played against this opponent, if known (always None against
+///   bots)
+pub fn greeting(opponent_name: &str, games_played: Option<u64>) -> String {
+  match games_played {
+    Some(games) if games > FOLLOW_MIN_GAMES => {
+      format!("Hey {opponent_name}, nice to see you again! I am running v{BOT_VERSION}. Have fun!")
+    },
+    _ => format!("Hello {opponent_name}, I am {BOT_NAME} v{BOT_VERSION}. Have fun!"),
+  }
 }
 
 /// Highest depth that can be requested with `max-depth` (the engine default)

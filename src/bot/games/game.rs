@@ -37,6 +37,8 @@ pub struct Game {
   engine:           Engine,
   /// Opponent name, used in chat messages
   opponent_name:    String,
+  /// Opponent Lichess user ID, to look them up (e.g. our crosstable)
+  opponent_id:      String,
   /// True if the opponent is a bot
   opponent_is_bot:  bool,
   /// What already happened during the game
@@ -74,6 +76,7 @@ impl Game {
     let engine_stop = engine.stop_handle();
     let game_over = Arc::new(AtomicBool::new(false));
     let opponent_name = events::display_name(&game.opponent.username).to_string();
+    let opponent_id = game.opponent.id.clone();
     let opponent_is_bot = game.opponent_is_bot();
     let we_have_moved = game.has_moved;
     let depth_adjustable = is_depth_adjustable(&game);
@@ -86,6 +89,7 @@ impl Game {
                                     color: game.color,
                                     engine,
                                     opponent_name,
+                                    opponent_id,
                                     opponent_is_bot,
                                     events: GameEvents::default(),
                                     bot_username: bot_username.to_string(),
@@ -150,7 +154,17 @@ impl Game {
       }
       return;
     }
-    self.say(&events::greeting(&self.opponent_name)).await;
+    // Humans we played a lot with get a warmer greeting (None on API error,
+    // falls back to the standard greeting)
+    let games_played = if self.opponent_is_bot {
+      None
+    } else {
+      self.api
+          .get_crosstable(&self.bot_username, &self.opponent_id, false)
+          .await
+          .map(|crosstable| crosstable.games)
+    };
+    self.say(&events::greeting(&self.opponent_name, games_played)).await;
     if self.depth_adjustable {
       self.say(&events::depth_announcement(self.engine.options.max_depth)).await;
     }
