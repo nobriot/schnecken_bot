@@ -9,7 +9,7 @@ use super::matchmaking::speed_for_clock;
 use super::schedule;
 use lichess::types::{ARENA_STATUS_FINISHED, ArenaTournament, Clock, GameStart, Speed, VariantKey};
 use rand::seq::IndexedRandom;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 // -----------------------------------------------------------------------------
 // Constants
@@ -49,11 +49,6 @@ pub struct JoinedArena {
 
 // -----------------------------------------------------------------------------
 // Functions
-
-/// Current time in milliseconds since the Unix epoch, like Lichess timestamps
-pub fn now_ms() -> u64 {
-  SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
 
 /// Lichess speed category of an arena tournament, from its clock
 pub fn arena_speed(arena: &ArenaTournament) -> Speed {

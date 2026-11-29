@@ -18,3 +18,17 @@ fn test_is_weekend() {
   assert!(is_weekend(1_704_671_999_000)); // Sunday 23:59:59 UTC
   assert!(!is_weekend(1_704_672_000_000)); // Monday 00:00 UTC
 }
+
+#[test]
+fn test_day_index() {
+  // Thursday January 1st 1970, the Unix epoch: day 0
+  assert_eq!(day_index(0), 0);
+  // Still day 0 one millisecond before the first midnight
+  assert_eq!(day_index(86_399_999), 0);
+  // Friday January 5th 2024, 00:00 UTC: day 19727
+  assert_eq!(day_index(1_704_412_800_000), 19_727);
+  // Same day at 23:59:59 UTC
+  assert_eq!(day_index(1_704_499_139_999), 19_727);
+  // Saturday January 6th 2024, 00:00 UTC: next day
+  assert_eq!(day_index(1_704_499_200_000), 19_728);
+}

@@ -33,6 +33,10 @@ const BERSERK_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_BOT_RATING_OFFSET: usize = 600;
 /// Maximum number of concurrent games with bots
 pub const NUMBER_OF_SIMULTANEOUS_GAMES_WIH_BOTS: usize = 1;
+/// Maximum number of games we start per day through direct challenges (in or
+/// out): it caps the traffic we generate on Lichess. Tournament games do not
+/// count. In-memory counter: it resets when the bot restarts.
+pub const MAX_GAMES_PER_DAY: usize = 100;
 /// How often we reconcile our list of ongoing games with Lichess, to remove
 /// the games whose gameFinish event we missed
 const GAMES_RECONCILE_INTERVAL: Duration = Duration::from_secs(60);
@@ -46,28 +50,31 @@ pub type BotStateRef = &'static BotState;
 
 pub struct BotState {
   /// Lichess API
-  pub api:           &'static LichessApi,
+  pub api:               &'static LichessApi,
   /// Cache of our lichess username
-  username:          String,
+  username:              String,
   /// List of ongoing games
-  games:             BotGames,
+  games:                 BotGames,
   /// Timestamp of the last game we played or last sent challenge
-  last_game:         Arc<Mutex<std::time::Instant>>,
+  last_game:             Arc<Mutex<std::time::Instant>>,
   /// Bool value indicating if the bot should exit
-  exit:              Arc<Mutex<bool>>,
+  exit:                  Arc<Mutex<bool>>,
   /// Engine configuration from config file / CLI
-  pub engine_config: crate::config::EngineConfig,
+  pub engine_config:     crate::config::EngineConfig,
   /// IDs of the users we follow on Lichess
-  following:         Mutex<Vec<String>>,
+  following:             Mutex<Vec<String>>,
   /// Last time we looked for new opponents in the online bots list
-  last_bots_lookup:  Mutex<Option<Instant>>,
+  last_bots_lookup:      Mutex<Option<Instant>>,
   /// True while we are sending challenges, so that we never run several
   /// challenge rounds in parallel
-  challenging:       AtomicBool,
+  challenging:           AtomicBool,
   /// Arena tournaments we joined, that are not over yet
-  tournaments:       Mutex<Vec<JoinedArena>>,
+  tournaments:           Mutex<Vec<JoinedArena>>,
   /// Ongoing tournament games, as (game ID, tournament ID)
-  tournament_games:  Mutex<Vec<(String, String)>>,
+  tournament_games:      Mutex<Vec<(String, String)>>,
+  /// Games we started today through direct challenges, as
+  /// (day index, count), see `MAX_GAMES_PER_DAY`
+  challenge_games_today: Mutex<(u64, usize)>,
 }
 
 // We pass bot state references accross threads
@@ -101,7 +108,8 @@ impl BotState {
                                     last_bots_lookup: Mutex::new(None),
                                     challenging: AtomicBool::new(false),
                                     tournaments: Mutex::new(Vec::new()),
-                                    tournament_games: Mutex::new(Vec::new()) }));
+                                    tournament_games: Mutex::new(Vec::new()),
+                                    challenge_games_today: Mutex::new((0, 0)) }));
     bot_state_ref
   }
 
@@ -217,7 +225,7 @@ impl BotState {
       if self.should_exit() {
         return;
       }
-      let now = tournaments::now_ms();
+      let now = schedule::now_ms();
       self.tournaments.lock().unwrap().retain(|joined| {
                                         let over = tournaments::is_over(&joined.arena, now);
                                         if over {
@@ -304,7 +312,7 @@ impl BotState {
         },
       };
 
-      let running = tournaments::is_running(&arena, tournaments::now_ms());
+      let running = tournaments::is_running(&arena, schedule::now_ms());
       attempts += 1;
       match self.api.join_arena(&arena.id, running, team.as_deref()).await {
         Ok(()) => {
@@ -366,7 +374,7 @@ impl BotState {
   /// Checks if one of the tournaments we joined is running or starts soon, in
   /// which case we keep ourselves available for it.
   pub fn in_tournament(&self) -> bool {
-    let now = tournaments::now_ms();
+    let now = schedule::now_ms();
     self.tournaments
         .lock()
         .unwrap()
@@ -480,8 +488,39 @@ impl BotState {
       info!("Already playing game {}, not starting it again", game.game_id);
       return;
     }
+    // Count direct-challenge games toward our daily cap: tournament games
+    // stay exempt.
+    if game.tournament_id.is_none() {
+      self.count_challenge_game();
+    }
     let game_handle: GameHandle = Game::new(game, self.api, &self.engine_config, &self.username);
     self.games.add(game_handle);
+  }
+
+  /// Number of games we started today through direct challenges (in or out),
+  /// resetting the counter when the UTC day changes
+  fn challenge_games_today(&self) -> usize {
+    let today = schedule::day_index(schedule::now_ms());
+    let mut daily = self.challenge_games_today.lock().unwrap();
+    if daily.0 != today {
+      *daily = (today, 0);
+    }
+    daily.1
+  }
+
+  /// Records a game started through a direct challenge (in or out)
+  fn count_challenge_game(&self) {
+    let today = schedule::day_index(schedule::now_ms());
+    let mut daily = self.challenge_games_today.lock().unwrap();
+    if daily.0 != today {
+      *daily = (today, 0);
+    }
+    daily.1 += 1;
+  }
+
+  /// Checks if we reached the daily cap of direct-challenge games
+  fn daily_challenge_cap_reached(&self) -> bool {
+    self.challenge_games_today() >= MAX_GAMES_PER_DAY
   }
 
   /// Periodically reconciles our list of ongoing games with Lichess
@@ -569,7 +608,7 @@ impl BotState {
     // a game of a weekday tournament may end after midnight on Saturday.
     if let Some(tournament_id) = tournament_id
        && let Some(team) = self.joined_tournament_team(&tournament_id)
-       && !schedule::is_weekend(tournaments::now_ms())
+       && !schedule::is_weekend(schedule::now_ms())
     {
       tokio::spawn(async move { self.api.join_arena(&tournament_id, true, team.as_deref()).await });
     }
@@ -592,10 +631,21 @@ impl BotState {
       return;
     }
 
+    let challenger_is_bot = challenge.challenger.title.as_deref() == Some("BOT");
+
+    // We played enough games today: come back tomorrow. Tournament games are
+    // not capped, we stay available for them.
+    if challenger_is_bot && self.daily_challenge_cap_reached() {
+      info!("Declining challenge from {}, we already played our {} games today",
+            challenge.challenger.name, MAX_GAMES_PER_DAY);
+      tokio::spawn(async move {
+        self.api.decline_challenge(&challenge.id, lichess::types::DECLINE_LATER).await
+      });
+      return;
+    }
+
     // On week-ends we only play humans: bots can come back on a weekday.
-    if challenge.challenger.title.as_deref() == Some("BOT")
-       && schedule::is_weekend(tournaments::now_ms())
-    {
+    if challenger_is_bot && schedule::is_weekend(schedule::now_ms()) {
       info!("Declining challenge from {}, it is the week-end and we only play humans",
             challenge.challenger.name);
       tokio::spawn(async move {
@@ -606,7 +656,7 @@ impl BotState {
 
     // Keep ourselves available for tournament games: no games against other
     // bots while a tournament is running. Humans are still welcome.
-    if self.in_tournament() && challenge.challenger.title.as_deref() == Some("BOT") {
+    if self.in_tournament() && challenger_is_bot {
       info!("Declining challenge from {}, we are playing a tournament",
             challenge.challenger.name);
       tokio::spawn(async move {
@@ -645,10 +695,7 @@ impl BotState {
     }
 
     // If we play other bots, it should be rated
-    if !challenge.rated
-       && challenge.challenger.title.is_some()
-       && challenge.challenger.title.as_ref().unwrap() == "BOT"
-    {
+    if !challenge.rated && challenger_is_bot {
       info!("Ignoring casual challenge from another bot {:?}. We play only rated here.",
             challenge.challenger);
       tokio::spawn(async move {
@@ -658,7 +705,7 @@ impl BotState {
     }
 
     // If the bot is too strong, we don't play it either
-    if challenge.challenger.title.as_deref() == Some("BOT")
+    if challenger_is_bot
        && challenge.challenger.rating > challenge.destination_user.rating + MAX_BOT_RATING_OFFSET
     {
       info!("Ignoring challenge from bot {:?}. They are too strong {} and our rating is {}.",
@@ -690,7 +737,6 @@ impl BotState {
     // Do not accept to play more than X bots simultaneously. Humans are still
     // welcome.
     let bot_games_count = self.games.game_count_against_bots();
-    let challenger_is_bot = challenge.challenger.title.as_deref() == Some("BOT");
     if matchmaking::bot_game_cap_reached(challenger_is_bot,
                                          bot_games_count,
                                          NUMBER_OF_SIMULTANEOUS_GAMES_WIH_BOTS)
@@ -732,11 +778,16 @@ impl BotState {
       info!("Rate limited by Lichess recently, not sending challenges for now");
       return;
     }
+    if self.daily_challenge_cap_reached() {
+      info!("We already played our {} games today, not sending challenges",
+            MAX_GAMES_PER_DAY);
+      return;
+    }
     if self.in_tournament() {
       info!("Playing a tournament, not sending challenges");
       return;
     }
-    if schedule::is_weekend(tournaments::now_ms()) {
+    if schedule::is_weekend(schedule::now_ms()) {
       info!("Week-end: we only play humans, not challenging any bot");
       return;
     }
