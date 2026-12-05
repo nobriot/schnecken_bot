@@ -5,11 +5,15 @@ use lichess::api::LichessApi;
 use lichess::traits::GameStreamHandler;
 // External
 use log::*;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 // -----------------------------------------------------------------------------
 // Constants
 const NUMBER_OF_SIMULTANEOUS_GAMES: usize = 4;
+/// How long we wait before re-opening a game stream that dropped
+const GAME_STREAM_RECONNECT_DELAY: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct BotGames {
@@ -78,13 +82,28 @@ impl BotGames {
       return;
     };
 
-    // Start the game stream
+    // Start the game stream, and re-open it if it drops while the game is
+    // still on: nothing else re-opens it (the gameStart Lichess re-sends when
+    // our event stream reconnects is ignored for games we already play), so we
+    // would never see the opponent moves again and lose on time.
     let api = self.api.clone();
+    let games = self.games.clone();
     let handler = (*handle).clone();
     tokio::spawn(async move {
-      let _ =
-        api.stream_game_state_with_callback(&handler.id, &handler, GameHandle::game_stream_handler)
-           .await;
+      loop {
+        let result = api.stream_game_state_with_callback(&handler.id,
+                                                         &handler,
+                                                         GameHandle::game_stream_handler)
+                        .await;
+        tokio::time::sleep(GAME_STREAM_RECONNECT_DELAY).await;
+        let still_tracked = games.lock().unwrap().iter().any(|h| Arc::ptr_eq(h, &handle));
+        if handler.game_over.load(Ordering::Acquire) || handler.is_over() || !still_tracked {
+          return;
+        }
+        warn!("Game stream for {} ended ({}) while the game is still on, re-opening it",
+              handler.id,
+              if result.is_ok() { "closed" } else { "error" });
+      }
     });
   }
 

@@ -122,9 +122,10 @@ fn main() {
   let _ = write!(output_file, "/// Rook Magic Numbers\n///\n");
   let _ = write!(output_file, "pub const ROOK_MAGIC:[u64; 64] = {:#?};\n\n", rook_magic);
 
-  // Now we pre-compute the list of destinations for all blocker masks
-  let mut rook_destination_table: [[u64; MAX_ROOK_BLOCKERS_MASK_COMBINATIONS]; 64] =
-    [[0; MAX_ROOK_BLOCKERS_MASK_COMBINATIONS]; 64];
+  // Now we pre-compute the list of destinations for all blocker masks.
+  // The table is 2 MB: keep it on the heap rather than on the stack.
+  let mut rook_destination_table: Vec<[u64; MAX_ROOK_BLOCKERS_MASK_COMBINATIONS]> =
+    vec![[0; MAX_ROOK_BLOCKERS_MASK_COMBINATIONS]; 64];
 
   for i in 0..64 {
     let mut blockers: [u64; MAX_ROOK_BLOCKERS_MASK_COMBINATIONS] =

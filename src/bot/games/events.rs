@@ -137,7 +137,7 @@ impl DepthStats {
 
   /// Average depth reached, None if we did not search
   pub fn average_depth(&self) -> Option<f32> {
-    (self.searches > 0).then(|| self.total_depth as f32 / self.searches as f32)
+    (self.searches > 0).then_some(self.total_depth as f32 / self.searches as f32)
   }
 
   /// End of game message with the depth stats, None if we did not search
